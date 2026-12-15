@@ -245,6 +245,52 @@
       .catch(function () { /* jadval bo'lmasa hech narsa qilmaymiz */ });
   }
 
+  // Sayt sozlamalari: telefon, email va ijtimoiy tarmoq havolalari.
+  // Qo'lda yozilgan standart qiymatlarni admin paneldagi qiymatlar bilan almashtiradi.
+  function renderSettings(cfg) {
+    if (!cfg) return;
+
+    var social = [
+      ['t.me', cfg.telegram],
+      ['instagram.com', cfg.instagram],
+      ['facebook.com', cfg.facebook],
+      ['youtube.com', cfg.youtube]
+    ];
+    // Dasturchilar havolalari (t.me/Ziyaviddinov_..., t.me/Xusniddinova_...) o'zgarmasligi kerak
+    var keepHref = /Ziyaviddinov|Xusniddinova/;
+
+    document.querySelectorAll('a[href]').forEach(function (a) {
+      var href = a.getAttribute('href') || '';
+      if (keepHref.test(href)) return;
+      social.forEach(function (pair) {
+        if (pair[1] && href.indexOf(pair[0]) !== -1) a.setAttribute('href', pair[1]);
+      });
+    });
+
+    var phoneOld = '+998 99 612 51 80';
+    if (cfg.phone && cfg.phone !== phoneOld) {
+      var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      var node;
+      while ((node = walker.nextNode())) {
+        if (node.nodeValue && node.nodeValue.indexOf(phoneOld) !== -1) {
+          node.nodeValue = node.nodeValue.split(phoneOld).join(cfg.phone);
+        }
+      }
+    }
+  }
+
+  // Quyidagi bo'limlarning ommaviy sahifada chizuvchi kodi hali yozilmagan.
+  // Admin paneldagi o'zgarishlar shu bo'limlarda hozircha ko'rinmaydi, statik kontent qoladi.
+  function renderStaff() {}
+  function renderFaq() {}
+  function renderFeatures() {}
+  function renderAdmission() {}
+
+  // Bitta bo'limdagi xato boshqa bo'limlarni to'xtatib qo'ymasligi uchun
+  function safeRender(fn, arg) {
+    try { fn(arg); } catch (err) { console.warn('CMS: ' + fn.name + ' xatosi -', err.message); }
+  }
+
   function load() {
     if (!window.fetch) return;
 
@@ -256,32 +302,32 @@
 
         // Ma'lumot bo'lmasa statik (qo'lda yozilgan) kontent qoladi
         if (teachers.length) {
-          renderTeachersPage(teachers);
-          renderHomeTeachers(teachers);
+          safeRender(renderTeachersPage, teachers);
+          safeRender(renderHomeTeachers, teachers);
         }
         if (leadership.length) {
-          renderLeadership(leadership);
+          safeRender(renderLeadership, leadership);
         }
         if (data.about) {
-          renderAbout(data.about);
+          safeRender(renderAbout, data.about);
         }
         if (data.settings) {
-          renderSettings(data.settings);
+          safeRender(renderSettings, data.settings);
         }
         if (Array.isArray(data.staff) && data.staff.length) {
-          renderStaff(data.staff);
+          safeRender(renderStaff, data.staff);
         }
         if (Array.isArray(data.faq) && data.faq.length) {
-          renderFaq(data.faq);
+          safeRender(renderFaq, data.faq);
         }
         if (Array.isArray(data.features) && data.features.length) {
-          renderFeatures(data.features);
+          safeRender(renderFeatures, data.features);
         }
         if (data.admission) {
-          renderAdmission(data.admission);
+          safeRender(renderAdmission, data.admission);
         }
         if (data.schedule) {
-          renderSchedule(data.schedule);
+          safeRender(renderSchedule, data.schedule);
         } else {
           loadStaticSchedule();
         }
