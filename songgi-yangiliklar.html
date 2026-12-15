@@ -761,6 +761,13 @@
         }
 
         /* Mobil bottom sheet */
+        .ndm-video-wrap { position: relative; width: 100%; aspect-ratio: 16 / 9; border-radius: 12px; overflow: hidden; background: #000; margin: 6px 0 18px; }
+        .ndm-video-wrap iframe, .ndm-video-wrap video { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; display: block; }
+        .news-video-flag { position: absolute; left: 12px; bottom: 12px; background: rgba(0,0,0,.65); color: #fff; padding: 4px 10px; border-radius: 50px; font-size: .75rem; font-weight: 600; z-index: 2; }
+        @media(max-width:600px) {
+            .news-card-top .news-date-corner { position: absolute !important; top: auto !important; bottom: 12px !important; right: 12px !important; left: auto !important; z-index: 2; }
+        }
+
         @media(max-width:600px) {
             .news-detail-modal {
                 padding: 0;
@@ -1554,6 +1561,10 @@
                 <h2 class="ndm-title" id="ndmTitle"></h2>
                 <div class="ndm-divider"></div>
                 <div class="ndm-text" id="ndmText"></div>
+                <div id="ndmVideoSection" style="display:none">
+                    <div class="ndm-gallery-title"><i class="fa-solid fa-circle-play"></i> Video</div>
+                    <div id="ndmVideos"></div>
+                </div>
                 <div id="ndmGallerySection">
                     <div class="ndm-gallery-title"><i class="fa-solid fa-images"></i> Fotogalereya</div>
                     <div class="ndm-gallery" id="ndmGallery"></div>
@@ -1765,6 +1776,9 @@
                             ? item.gallery.map(function (g) { return NEWS_API_URL + g; })
                             : (imgUrl ? [imgUrl] : []);
                         var excerpt = (item.text || '').slice(0, 100) + ((item.text || '').length > 100 ? '...' : '');
+                        var videoUrls = (item.videos || []).map(function (v) { return NEWS_API_URL + v; });
+                        var ytId = item.youtube || null;
+                        var hasVideo = videoUrls.length > 0 || !!ytId;
 
                         // Modal (Batafsil ko'rish) uchun ma'lumotni ro'yxatga qo'shamiz
                         NEWS_DATA[item.id] = {
@@ -1772,6 +1786,7 @@
                             category: 'yangi', categoryLabel: 'Yangi', categoryIcon: 'fa-bolt',
                             date: dateStr, author: "Maktab ma'muriyati", views: '',
                             heroImg: imgUrl || undefined, heroIcon: 'fa-bolt',
+                            videos: videoUrls, youtube: ytId,
                             text: textToParagraphs(item.text),
                             gallery: galleryUrls, galleryIcons: ['fa-bolt', 'fa-image', 'fa-image', 'fa-image'],
                             info: [{ label: 'Sana', value: dateStr }, { label: 'Rasmlar soni', value: String(galleryUrls.length) }]
@@ -1787,6 +1802,7 @@
                             '<div class="news-card-top ' + topClass + '"' + topStyle + '>' + icon +
                             '<span class="news-cat-badge yangi-badge"><i class="fa-solid fa-bolt"></i> Yangi</span>' +
                             '<span class="news-date-corner">' + dateStr + '</span>' +
+                            (hasVideo ? '<span class="news-video-flag"><i class="fa-solid fa-circle-play"></i> Video</span>' : '') +
                             '</div>' +
                             '<div class="news-card-body">' +
                             '<h4>' + escapeHtml(item.title) + '</h4>' +
@@ -1930,6 +1946,17 @@
 
             galleryEl.innerHTML = galHTML;
             galleryEl.dataset.count = String(imgs.length);
+
+            // Videolar: YouTube havolasi va yuklangan video fayllar
+            var videoHTML = '';
+            if (data.youtube) {
+                videoHTML += '<div class="ndm-video-wrap"><iframe src="https://www.youtube.com/embed/' + data.youtube + '" title="YouTube video" allowfullscreen loading="lazy"></iframe></div>';
+            }
+            (data.videos || []).forEach(function (src) {
+                videoHTML += '<div class="ndm-video-wrap"><video src="' + src + '" controls playsinline preload="metadata"></video></div>';
+            });
+            document.getElementById('ndmVideos').innerHTML = videoHTML;
+            document.getElementById('ndmVideoSection').style.display = videoHTML ? '' : 'none';
             // Rasm bo'lmasa "Fotogalereya" bo'limi umuman ko'rinmaydi
             if (gallerySectionEl) gallerySectionEl.style.display = imgs.length ? '' : 'none';
 
@@ -1943,6 +1970,8 @@
         }
 
         function closeNewsDetail() {
+            document.querySelectorAll('#ndmVideos video').forEach(function (v) { v.pause(); });
+            document.getElementById('ndmVideos').innerHTML = '';
             document.getElementById('newsDetailModal').classList.remove('open');
             document.body.style.overflow = '';
         }
@@ -1981,6 +2010,7 @@
         });
     </script>
     <script src="cms.js"></script>
+<script src="effects.js"></script>
 </body>
 
 </html>

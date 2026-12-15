@@ -34,25 +34,37 @@ const githubStorage = {
   },
 };
 
-const ALLOWED_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
+const ALLOWED_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
+const ALLOWED_VIDEO_TYPES = ['video/mp4', 'video/webm', 'video/quicktime'];
+
+// Hajm chegaralari (bayt). Videolar GitHub'ga commit qilinadi, shuning uchun ular kichikroq.
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+const MAX_VIDEO_BYTES = 25 * 1024 * 1024;
 
 const storage = githubStorage;
 
+// Maydon nomiga qarab tur tekshiriladi: "videos" - video, qolganlari - rasm
 function fileFilter(req, file, cb) {
-  if (ALLOWED_TYPES.includes(file.mimetype)) {
-    cb(null, true);
-  } else {
-    cb(new Error('Faqat rasm fayllari (jpg, png, webp, gif) qabul qilinadi'), false);
+  if (file.fieldname === 'videos') {
+    // Ba'zi tizimlar videoga "application/octet-stream" yuboradi - kengaytmasiga qarab ham tekshiramiz
+    const ext = path.extname(file.originalname).toLowerCase();
+    const byExt = ['.mp4', '.webm', '.mov'].includes(ext) && file.mimetype === 'application/octet-stream';
+    if (ALLOWED_VIDEO_TYPES.includes(file.mimetype) || byExt) return cb(null, true);
+    return cb(new Error('Faqat video fayllar (MP4, WEBM, MOV) qabul qilinadi'), false);
   }
+  if (ALLOWED_IMAGE_TYPES.includes(file.mimetype)) return cb(null, true);
+  return cb(new Error('Faqat rasm fayllari (jpg, png, webp, gif) qabul qilinadi'), false);
 }
 
 const upload = multer({
   storage,
   fileFilter,
   limits: {
-    fileSize: 5 * 1024 * 1024, // har bir rasm uchun 5MB maksimal
-    files: 12, // bitta so'rovda ko'pi bilan 12 ta fayl (10 ta rasm + zaxira)
+    fileSize: MAX_VIDEO_BYTES, // eng katta ruxsat etilgan hajm; rasm uchun alohida tekshiriladi
+    files: 14, // 10 ta rasm + 2 ta video + zaxira
   },
 });
 
 module.exports = upload;
+module.exports.MAX_IMAGE_BYTES = MAX_IMAGE_BYTES;
+module.exports.MAX_VIDEO_BYTES = MAX_VIDEO_BYTES;

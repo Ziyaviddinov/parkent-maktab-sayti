@@ -190,6 +190,19 @@
     border-radius: 50px;
   }
   .counter { margin-top: 8px; font-size: 0.8rem; color: #8a93a3; }
+  .video-list { display: grid; gap: 8px; margin-top: 10px; }
+  .video-list:empty { display: none; }
+  .video-chip {
+    display: flex; align-items: center; gap: 10px;
+    background: #f2f6fc; border: 1px solid #dde4ef; border-radius: 8px;
+    padding: 8px 10px; font-size: 0.88rem; color: var(--blue);
+  }
+  .video-chip .vc-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .video-chip .vc-tag { font-size: 0.72rem; color: #8a93a3; white-space: nowrap; }
+  .video-chip button {
+    border: none; background: var(--danger); color: #fff; width: 24px; height: 24px;
+    border-radius: 50%; cursor: pointer; font-size: 1rem; line-height: 1;
+  }
   .counter.full { color: var(--danger); }
 
   /* ===== Bo'limlar (tablar) ===== */
@@ -360,6 +373,21 @@
         <div class="preview-grid" id="existingPreviews"></div>
         <div class="preview-grid" id="newPreviews"></div>
         <div class="counter" id="imagesCounter"></div>
+      </div>
+      <div class="field">
+        <label>Videolar <span class="hint">— ixtiyoriy, 2 tagacha</span></label>
+        <label class="upload-box" id="videoUploadBox" for="newsVideos">
+          <span class="upload-icon">🎬</span>
+          <strong>Video tanlash yoki bu yerga tashlash</strong>
+          <small>MP4, WEBM, MOV · har biri 25MB gacha</small>
+        </label>
+        <input type="file" id="newsVideos" accept="video/mp4,video/webm,video/quicktime" multiple hidden>
+        <div class="video-list" id="videoList"></div>
+        <div class="counter" id="videosCounter"></div>
+      </div>
+      <div class="field">
+        <label>YouTube havolasi <span class="hint">— ixtiyoriy</span></label>
+        <input type="text" id="newsYoutube" placeholder="https://youtu.be/XXXXXXXXXXX">
       </div>
       <button class="btn-primary" onclick="submitNews()" id="submitBtn">Qo'shish</button>
       <button class="btn-primary" style="background:#888; margin-top:8px; display:none;" id="cancelEditBtn" onclick="cancelEdit()">Tahrirlashni bekor qilish</button>
@@ -667,6 +695,11 @@ let allNews = [];
 // Tanlangan yangi fayllar va tahrirlashda qoldirilgan eski rasmlar
 let pendingFiles = [];
 let keptImages = [];
+// Videolar: serverdagi (tahrirlashda) va yangi tanlangan
+const MAX_VIDEOS = 2;
+const MAX_VIDEO_BYTES = 25 * 1024 * 1024;
+let pendingVideos = [];
+let keptVideos = [];
 
 function showApp() {
   document.getElementById('loginScreen').style.display = 'none';
@@ -827,7 +860,76 @@ function setStatus(message, isError) {
 function clearPending() {
   pendingFiles.forEach((file) => URL.revokeObjectURL(file._preview));
   pendingFiles = [];
+  pendingVideos = [];
   document.getElementById('newsImages').value = '';
+  document.getElementById('newsVideos').value = '';
+}
+
+/* ============ VIDEOLAR BILAN ISHLASH ============ */
+
+function formatMB(bytes) {
+  return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
+}
+
+function renderVideoList() {
+  const el = document.getElementById('videoList');
+  el.innerHTML = '';
+
+  keptVideos.forEach((src, index) => {
+    const chip = document.createElement('div');
+    chip.className = 'video-chip';
+    chip.innerHTML = '<span class="vc-name">🎬 ' + escapeHtml(src.split('/').pop()) + '</span><span class="vc-tag">Saqlangan</span>';
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.title = "Videoni o'chirish";
+    btn.innerHTML = '&times;';
+    btn.onclick = () => { keptVideos.splice(index, 1); renderVideoList(); };
+    chip.appendChild(btn);
+    el.appendChild(chip);
+  });
+
+  pendingVideos.forEach((file, index) => {
+    const chip = document.createElement('div');
+    chip.className = 'video-chip';
+    chip.innerHTML = '<span class="vc-name">🎬 ' + escapeHtml(file.name) + '</span><span class="vc-tag">' + formatMB(file.size) + '</span>';
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.title = 'Tanlovdan olib tashlash';
+    btn.innerHTML = '&times;';
+    btn.onclick = () => { pendingVideos.splice(index, 1); renderVideoList(); };
+    chip.appendChild(btn);
+    el.appendChild(chip);
+  });
+
+  const total = keptVideos.length + pendingVideos.length;
+  const counter = document.getElementById('videosCounter');
+  counter.textContent = total ? `Tanlangan videolar: ${total} / ${MAX_VIDEOS}` : '';
+}
+
+function addVideos(fileList) {
+  const files = Array.from(fileList || []).filter((f) => f.type.startsWith('video/'));
+  if (!files.length) return;
+
+  const room = MAX_VIDEOS - keptVideos.length - pendingVideos.length;
+  if (room <= 0) {
+    setStatus(`Ko'pi bilan ${MAX_VIDEOS} ta video yuklash mumkin`, true);
+    return;
+  }
+
+  const tooBig = files.find((f) => f.size > MAX_VIDEO_BYTES);
+  if (tooBig) {
+    setStatus(`"${tooBig.name}" hajmi 25MB dan katta`, true);
+    return;
+  }
+
+  const accepted = files.slice(0, room);
+  pendingVideos.push(...accepted);
+  if (files.length > accepted.length) {
+    setStatus(`Ba'zi videolar qo'shilmadi: limit ${MAX_VIDEOS} ta`, true);
+  } else {
+    setStatus('');
+  }
+  renderVideoList();
 }
 
 /* ============ YANGILIKLAR RO'YXATI ============ */
@@ -866,6 +968,8 @@ async function loadNews() {
             <p>${textPreview}${(item.text || '').length > 120 ? '...' : ''}</p>
             <div class="news-meta">
               <span class="count-badge">🖼️ ${gallery.length} rasm</span>
+              ${(item.videos || []).length ? `<span class="count-badge">🎬 ${item.videos.length} video</span>` : ''}
+              ${item.youtube ? `<span class="count-badge">▶️ YouTube</span>` : ''}
               ${dateText ? `<span class="news-date">${dateText}</span>` : ''}
             </div>
             ${extra ? `<div class="thumbs">${extra}</div>` : ''}
@@ -894,10 +998,13 @@ function startEdit(id) {
 
   editingId = id;
   keptImages = galleryOf(item);
+  keptVideos = (item.videos || []).slice();
   clearPending();
 
   document.getElementById('newsTitle').value = item.title || '';
   document.getElementById('newsText').value = item.text || '';
+  document.getElementById('newsYoutube').value = item.youtube ? `https://youtu.be/${item.youtube}` : '';
+  renderVideoList();
   document.getElementById('formTitle').textContent = 'Yangilikni tahrirlash';
   document.getElementById('submitBtn').textContent = 'Saqlash';
   document.getElementById('cancelEditBtn').style.display = 'block';
@@ -909,9 +1016,12 @@ function startEdit(id) {
 function cancelEdit() {
   editingId = null;
   keptImages = [];
+  keptVideos = [];
   clearPending();
   document.getElementById('newsTitle').value = '';
   document.getElementById('newsText').value = '';
+  document.getElementById('newsYoutube').value = '';
+  renderVideoList();
   document.getElementById('formTitle').textContent = "Yangi yangilik qo'shish";
   document.getElementById('submitBtn').textContent = "Qo'shish";
   document.getElementById('cancelEditBtn').style.display = 'none';
@@ -932,9 +1042,12 @@ async function submitNews() {
   formData.append('title', title);
   formData.append('text', text);
   pendingFiles.forEach((file) => formData.append('images', file));
+  pendingVideos.forEach((file) => formData.append('videos', file));
+  formData.append('youtube', document.getElementById('newsYoutube').value.trim());
   if (editingId) {
-    // Qaysi eski rasmlar qoldirilishini serverga aytamiz
+    // Qaysi eski rasm va videolar qoldirilishini serverga aytamiz
     formData.append('keepImages', JSON.stringify(keptImages));
+    formData.append('keepVideos', JSON.stringify(keptVideos));
   }
 
   const wasEditing = Boolean(editingId);
@@ -988,6 +1101,21 @@ fileInput.addEventListener('change', (event) => {
   addFiles(event.target.files);
   event.target.value = ''; // bir xil faylni qayta tanlash mumkin bo'lishi uchun
 });
+
+const videoInput = document.getElementById('newsVideos');
+videoInput.addEventListener('change', (event) => {
+  addVideos(event.target.files);
+  event.target.value = '';
+});
+
+const videoBox = document.getElementById('videoUploadBox');
+['dragenter', 'dragover'].forEach((name) => {
+  videoBox.addEventListener(name, (e) => { e.preventDefault(); videoBox.classList.add('dragover'); });
+});
+['dragleave', 'drop'].forEach((name) => {
+  videoBox.addEventListener(name, (e) => { e.preventDefault(); videoBox.classList.remove('dragover'); });
+});
+videoBox.addEventListener('drop', (e) => addVideos(e.dataTransfer.files));
 
 // Drag & drop
 const uploadBox = document.getElementById('uploadBox');

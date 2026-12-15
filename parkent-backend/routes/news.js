@@ -8,24 +8,35 @@ const upload = require('../middleware/upload');
 const authMiddleware = require('../middleware/auth');
 
 const MAX_IMAGES = 10;
+const MAX_VIDEOS = 2;
+const { MAX_IMAGE_BYTES, MAX_VIDEO_BYTES } = upload;
 
-// Yangi admin panel "images" maydonidan bir nechta rasm yuboradi.
+// Admin panel "images" (rasmlar), "videos" (videolar) va "youtube" (havola) maydonlarini yuboradi.
 // Eski versiyalar bilan moslik uchun yakka "image" maydoni ham qabul qilinadi.
 const uploadFields = upload.fields([
   { name: 'images', maxCount: MAX_IMAGES },
   { name: 'image', maxCount: 1 },
+  { name: 'videos', maxCount: MAX_VIDEOS },
 ]);
 
 // multer xatolarini (hajm, tur, soni) tushunarli JSON ko'rinishida qaytaramiz
 function handleUpload(req, res, next) {
   uploadFields(req, res, (err) => {
-    if (!err) return next();
+    if (!err) {
+      // Multer umumiy chegarani videoga qarab qo'yadi; rasmlar uchun 5MB ni alohida tekshiramiz
+      const oversizedImage = getUploadedImages(req).find((f) => f.size > MAX_IMAGE_BYTES);
+      if (oversizedImage) {
+        removeAllUploaded(req);
+        return res.status(400).json({ error: 'Har bir rasm hajmi 5MB dan oshmasligi kerak' });
+      }
+      return next();
+    }
 
-    let message = 'Rasm yuklashda xatolik yuz berdi';
+    let message = 'Fayl yuklashda xatolik yuz berdi';
     if (err.code === 'LIMIT_FILE_SIZE') {
-      message = 'Har bir rasm hajmi 5MB dan oshmasligi kerak';
+      message = 'Fayl hajmi juda katta (rasm 5MB, video 25MB gacha)';
     } else if (err.code === 'LIMIT_UNEXPECTED_FILE' || err.code === 'LIMIT_FILE_COUNT') {
-      message = `Bir yangilikka ko'pi bilan ${MAX_IMAGES} ta rasm yuklash mumkin`;
+      message = `Bir yangilikka ko'pi bilan ${MAX_IMAGES} ta rasm va ${MAX_VIDEOS} ta video yuklash mumkin`;
     } else if (err.message) {
       message = err.message;
     }
@@ -33,17 +44,9 @@ function handleUpload(req, res, next) {
   });
 }
 
-// Yuklangan fayllarni (agar validatsiya o'tmasa) diskdan o'chirib tashlaymiz
-function removeFiles(files) {
-  (files || []).forEach((file) => {
-    if (file && file.path && fs.existsSync(file.path)) {
-      try {
-        fs.unlinkSync(file.path);
-      } catch (err) {
-        console.error("Faylni o'chirishda xatolik:", err.message);
-      }
-    }
-  });
+// Shu so'rovda yuklangan hamma faylni ham diskdan, ham GitHub'dan o'chiradi
+function removeAllUploaded(req) {
+  getUploadedFiles(req).forEach((file) => removePublicFile(toPublicPath(file)));
 }
 
 // "/uploads/xxx.jpg" ko'rinishidagi yo'lni diskdagi haqiqiy faylga aylantiradi
@@ -57,26 +60,34 @@ function removePublicFile(publicPath) {
   // Faqat uploads papkasi ichidagi fayllargina o'chiriladi (path traversal himoyasi)
   if (!filePath.startsWith(uploadsDir + path.sep)) return;
 
-  github.deleteFile(publicPath.replace(/^\//, ''), 'upload: eski rasm o\'chirildi').catch((err) =>
-    console.error("GitHub'dan rasmni o'chirishda xatolik:", err.message)
+  github.deleteFile(publicPath.replace(/^\//, ''), "upload: eski fayl o'chirildi").catch((err) =>
+    console.error("GitHub'dan faylni o'chirishda xatolik:", err.message)
   );
 
   if (fs.existsSync(filePath)) {
     try {
       fs.unlinkSync(filePath);
     } catch (err) {
-      console.error("Eski rasmni o'chirishda xatolik:", err.message);
+      console.error("Eski faylni o'chirishda xatolik:", err.message);
     }
   }
 }
 
-function getUploadedFiles(req) {
+function getUploadedImages(req) {
   const files = [];
   if (req.files) {
     if (Array.isArray(req.files.images)) files.push(...req.files.images);
     if (Array.isArray(req.files.image)) files.push(...req.files.image);
   }
   return files;
+}
+
+function getUploadedVideos(req) {
+  return req.files && Array.isArray(req.files.videos) ? req.files.videos.slice() : [];
+}
+
+function getUploadedFiles(req) {
+  return getUploadedImages(req).concat(getUploadedVideos(req));
 }
 
 function toPublicPath(file) {
@@ -90,8 +101,17 @@ function galleryOf(item) {
   return [];
 }
 
-// PUT so'rovida qaysi eski rasmlar qoldirilishini "keepImages" maydoni bildiradi
-function parseKeepImages(raw) {
+// YouTube havolasidan video ID ni ajratib olamiz (youtu.be, watch?v=, shorts, embed)
+function parseYoutubeId(raw) {
+  if (raw === undefined || raw === null) return undefined; // maydon yuborilmagan
+  const value = String(raw).trim();
+  if (!value) return null; // bo'sh - havola o'chirildi
+  const match = value.match(/(?:youtube\.com\/(?:watch\?(?:.*&)?v=|embed\/|shorts\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/);
+  return match ? match[1] : 'INVALID';
+}
+
+// PUT so'rovida qaysi eski fayllar qoldirilishini "keep..." maydonlari bildiradi
+function parseKeepList(raw) {
   if (raw === undefined || raw === null) return null; // maydon yuborilmagan - hammasini qoldiramiz
   if (Array.isArray(raw)) return raw.map(String);
   if (typeof raw === 'string') {
@@ -105,6 +125,11 @@ function parseKeepImages(raw) {
     }
   }
   return null;
+}
+
+// Eski yangiliklarda "videos" maydoni bo'lmasligi mumkin
+function normalizeVideos(item) {
+  return Array.isArray(item.videos) ? item.videos : [];
 }
 
 // GET /api/news - barcha yangiliklarni olish (eng yangisi birinchi)
@@ -121,17 +146,24 @@ router.get('/:id', (req, res) => {
   res.json({ news: item });
 });
 
-// POST /api/news - yangi yangilik qo'shish (bir nechta rasm bilan) - faqat login qilgan admin
+// POST /api/news - yangi yangilik (rasmlar, videolar va/yoki YouTube havolasi bilan) - faqat admin
 router.post('/', authMiddleware, handleUpload, (req, res) => {
   const { title, text } = req.body;
-  const files = getUploadedFiles(req);
+  const images = getUploadedImages(req);
+  const videos = getUploadedVideos(req);
 
   if (!title || !text) {
-    removeFiles(files); // rasmlar yuklangan bo'lsa, xato holatda o'chirib tashlaymiz
+    removeAllUploaded(req);
     return res.status(400).json({ error: 'Sarlavha va matn kiritilishi shart' });
   }
 
-  const gallery = files.map(toPublicPath);
+  const youtube = parseYoutubeId(req.body.youtube);
+  if (youtube === 'INVALID') {
+    removeAllUploaded(req);
+    return res.status(400).json({ error: "YouTube havolasi noto'g'ri. Masalan: https://youtu.be/XXXXXXXXXXX" });
+  }
+
+  const gallery = images.map(toPublicPath);
   const news = readAll();
   const newItem = {
     id: generateId(),
@@ -139,6 +171,8 @@ router.post('/', authMiddleware, handleUpload, (req, res) => {
     text,
     image: gallery[0] || null, // eski sahifalar bilan moslik uchun birinchi rasm
     gallery, // barcha rasmlar
+    videos: videos.map(toPublicPath), // yuklangan video fayllar
+    youtube: youtube || null, // YouTube video ID (yoki null)
     createdAt: new Date().toISOString(),
   };
 
@@ -151,31 +185,48 @@ router.post('/', authMiddleware, handleUpload, (req, res) => {
     });
 });
 
-// PUT /api/news/:id - yangilikni tahrirlash - faqat login qilgan admin
+// PUT /api/news/:id - yangilikni tahrirlash - faqat admin
 router.put('/:id', authMiddleware, handleUpload, (req, res) => {
   const news = readAll();
   const index = news.findIndex((n) => n.id === req.params.id);
 
   if (index === -1) {
-    removeFiles(getUploadedFiles(req));
+    removeAllUploaded(req);
     return res.status(404).json({ error: 'Yangilik topilmadi' });
   }
 
-  const { title, text, keepImages } = req.body;
+  const { title, text } = req.body;
+  const youtube = parseYoutubeId(req.body.youtube);
+  if (youtube === 'INVALID') {
+    removeAllUploaded(req);
+    return res.status(400).json({ error: "YouTube havolasi noto'g'ri. Masalan: https://youtu.be/XXXXXXXXXXX" });
+  }
+
   const old = news[index];
+
+  // Rasmlar: qaysi eskisi qolishi, qaysilari o'chishi
   const oldGallery = galleryOf(old);
-  const keep = parseKeepImages(keepImages);
+  const keepImages = parseKeepList(req.body.keepImages);
+  const remainedImages = keepImages ? oldGallery.filter((img) => keepImages.includes(img)) : oldGallery;
+  oldGallery.filter((img) => !remainedImages.includes(img)).forEach(removePublicFile);
 
-  // Qaysi eski rasmlar qoladi, qaysilari o'chiriladi
-  const remained = keep ? oldGallery.filter((img) => keep.includes(img)) : oldGallery;
-  oldGallery.filter((img) => !remained.includes(img)).forEach(removePublicFile);
+  const addedImages = getUploadedImages(req);
+  const imageRoom = Math.max(0, MAX_IMAGES - remainedImages.length);
+  const acceptedImages = addedImages.slice(0, imageRoom);
+  addedImages.slice(imageRoom).forEach((f) => removePublicFile(toPublicPath(f)));
+  const gallery = remainedImages.concat(acceptedImages.map(toPublicPath));
 
-  const addedFiles = getUploadedFiles(req);
-  const room = Math.max(0, MAX_IMAGES - remained.length);
-  const accepted = addedFiles.slice(0, room);
-  removeFiles(addedFiles.slice(room)); // limitdan oshgan fayllarni darhol o'chiramiz
+  // Videolar: xuddi shunday
+  const oldVideos = normalizeVideos(old);
+  const keepVideos = parseKeepList(req.body.keepVideos);
+  const remainedVideos = keepVideos ? oldVideos.filter((v) => keepVideos.includes(v)) : oldVideos;
+  oldVideos.filter((v) => !remainedVideos.includes(v)).forEach(removePublicFile);
 
-  const gallery = remained.concat(accepted.map(toPublicPath));
+  const addedVideos = getUploadedVideos(req);
+  const videoRoom = Math.max(0, MAX_VIDEOS - remainedVideos.length);
+  const acceptedVideos = addedVideos.slice(0, videoRoom);
+  addedVideos.slice(videoRoom).forEach((f) => removePublicFile(toPublicPath(f)));
+  const videos = remainedVideos.concat(acceptedVideos.map(toPublicPath));
 
   news[index] = {
     ...old,
@@ -183,6 +234,8 @@ router.put('/:id', authMiddleware, handleUpload, (req, res) => {
     text: text ?? old.text,
     image: gallery[0] || null,
     gallery,
+    videos,
+    youtube: youtube === undefined ? (old.youtube ?? null) : youtube,
     updatedAt: new Date().toISOString(),
   };
 
@@ -194,7 +247,7 @@ router.put('/:id', authMiddleware, handleUpload, (req, res) => {
     });
 });
 
-// DELETE /api/news/:id - yangilikni o'chirish - faqat login qilgan admin
+// DELETE /api/news/:id - yangilikni o'chirish - faqat admin
 router.delete('/:id', authMiddleware, (req, res) => {
   const news = readAll();
   const index = news.findIndex((n) => n.id === req.params.id);
@@ -202,6 +255,7 @@ router.delete('/:id', authMiddleware, (req, res) => {
   if (index === -1) return res.status(404).json({ error: 'Yangilik topilmadi' });
 
   galleryOf(news[index]).forEach(removePublicFile);
+  normalizeVideos(news[index]).forEach(removePublicFile);
 
   news.splice(index, 1);
   writeAll(news)

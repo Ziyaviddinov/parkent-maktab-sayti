@@ -377,10 +377,10 @@ function buildScheduleUI() {
         <span class="sched-day-label">${DAY_LABELS[activeDay]}</span>
         <span class="sched-count">${lessonCount} dars</span>
       </div>
-      <table class="schedule-table-main">
+      <div class="schedule-table-scroll"><table class="schedule-table-main">
         <thead><tr><th>#</th><th>Vaqt</th><th>Fan</th><th>Xona</th></tr></thead>
         <tbody>${rows}</tbody>
-      </table>`;
+      </table></div>`;
   }
 
   renderClassTabs();

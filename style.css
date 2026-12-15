@@ -1411,6 +1411,14 @@ body {
     font-size: 0.9rem;
 }
 
+.schedule-table-scroll {
+    width: 100%;
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    border-radius: 15px;
+}
+
 .schedule-table-main {
     width: 100%;
     border-collapse: collapse;
@@ -1481,7 +1489,17 @@ body {
 @media (max-width: 600px) {
     .td-time {
         font-size: 0.78rem;
-        min-width: 100px;
+        min-width: 0;
+        white-space: normal;
+    }
+
+    .td-num {
+        width: 28px;
+    }
+
+    .room-badge {
+        font-size: 0.72rem;
+        padding: 2px 7px;
     }
 
     .td-subject {
@@ -1490,7 +1508,7 @@ body {
 
     .schedule-table-main th,
     .schedule-table-main td {
-        padding: 10px 12px;
+        padding: 10px 8px;
     }
 }
 
